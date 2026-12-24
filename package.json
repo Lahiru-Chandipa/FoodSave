@@ -1,4 +1,3 @@
-
 {
   "name": "foodsave",
   "version": "1.0.0",
@@ -6,9 +5,12 @@
   "description": "FoodSave - Surplus food redistribution platform",
   "packageManager": "pnpm@12.3.4",
   "scripts": {
-    "dev": "pnpm --parallel --filter client --filter @foodsave/server dev",
+    "dev": "concurrently --kill-others --success first \"pnpm --filter client dev\" \"pnpm --filter @foodsave/server dev\"",
     "build": "pnpm --recursive build",
     "lint": "pnpm --recursive lint",
     "typecheck": "pnpm --recursive typecheck"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
   }
 }
