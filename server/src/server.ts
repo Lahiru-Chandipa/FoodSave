@@ -1,4 +1,5 @@
 
+import { createServer } from "node:http";
 import app from "./app.js";
 import { env } from "./config/env.js";
 import {
@@ -7,46 +8,64 @@ import {
 } from "./database/connection.js";
 
 const startServer = async (): Promise<void> => {
+  let databaseConnected = false;
+
   try {
     // Connect to MongoDB before accepting HTTP requests.
     await connectDatabase();
+    databaseConnected = true;
 
-    const server = app.listen(env.PORT, () => {
-      console.log(
-        `FoodSave API running on http://localhost:${env.PORT}`,
-      );
-      console.log(`Environment: ${env.NODE_ENV}`);
+    // Create the HTTP server without listening immediately.
+    const server = createServer(app);
+
+    // Wait until the server successfully starts listening.
+    await new Promise<void>((resolve, reject) => {
+      const handleError = (error: Error): void => {
+        server.off("listening", handleListening);
+        reject(error);
+      };
+
+      const handleListening = (): void => {
+        server.off("error", handleError);
+        resolve();
+      };
+
+      server.once("error", handleError);
+      server.once("listening", handleListening);
+
+      server.listen(env.PORT);
     });
+
+    console.log(
+      `FoodSave API running on http://localhost:${env.PORT}`,
+    );
+    console.log(`Environment: ${env.NODE_ENV}`);
 
     // Prevent multiple shutdown operations.
     let isShuttingDown = false;
 
-    const shutdown = async (signal: string): Promise<void> => {
+    const shutdown = async (reason: string): Promise<void> => {
       if (isShuttingDown) {
         return;
       }
 
       isShuttingDown = true;
 
-      console.log(`\n${signal} received. Shutting down...`);
+      console.log(`\n${reason} received. Shutting down...`);
 
       try {
-        // Close the HTTP server only if it is still listening.
-        if (server.listening) {
-          await new Promise<void>((resolve, reject) => {
-            server.close((error) => {
-              if (error) {
-                reject(error);
-              } else {
-                resolve();
-              }
-            });
+        // Stop accepting new HTTP connections and close existing ones.
+        await new Promise<void>((resolve, reject) => {
+          server.close((error) => {
+            if (error) {
+              reject(error);
+            } else {
+              resolve();
+            }
           });
+        });
 
-          console.log("HTTP server closed.");
-        } else {
-          console.log("HTTP server was already closed.");
-        }
+        console.log("HTTP server closed.");
       } catch (error) {
         console.error("Error closing HTTP server:", error);
         process.exitCode = 1;
@@ -61,6 +80,12 @@ const startServer = async (): Promise<void> => {
       }
     };
 
+    // Handle unexpected HTTP server errors after startup.
+    server.on("error", (error) => {
+      console.error("HTTP server error:", error);
+      void shutdown("SERVER_ERROR");
+    });
+
     // Handle terminal interruption.
     process.once("SIGINT", () => {
       void shutdown("SIGINT");
@@ -72,6 +97,19 @@ const startServer = async (): Promise<void> => {
     });
   } catch (error) {
     console.error("Failed to start FoodSave API:", error);
+
+    // Clean up MongoDB if startup failed after connecting.
+    if (databaseConnected) {
+      try {
+        await disconnectDatabase();
+      } catch (disconnectError) {
+        console.error(
+          "Error disconnecting MongoDB after startup failure:",
+          disconnectError,
+        );
+      }
+    }
+
     process.exitCode = 1;
   }
 };
